@@ -260,4 +260,21 @@ test('trailjournal.org staff gates: Sign in with my school account opens STAFF_E
   assert.ok(bridge.includes('window.open(TJ_BOOT.staffLink'));
 });
 
+test('UI_LOOK: ON by default, OFF on the Settings tab turns the look refresh off (server-side, sent in boot.look)', () => {
+  const w = world();
+  assert.strictEqual(w.uiLookOn_(), true, 'no Settings row: default ON');
+  const settings = v => ({ getSheetByName: n => n === 'Settings' ? { getDataRange: () => ({ getValues: () => [['Key', 'Value', 'Notes'], ['UI_LOOK', v, '']] }) } : null });
+  w.SpreadsheetApp.getActiveSpreadsheet = () => settings('OFF');
+  assert.strictEqual(w.uiLookOn_(), false, 'OFF turns it off');
+  w.SpreadsheetApp.getActiveSpreadsheet = () => settings(' off ');
+  assert.strictEqual(w.uiLookOn_(), false, 'any case, spaces trimmed');
+  w.SpreadsheetApp.getActiveSpreadsheet = () => settings('ON');
+  assert.strictEqual(w.uiLookOn_(), true);
+  const web = fs.readFileSync(path.join(dir, '08_Web.gs'), 'utf8');
+  assert.ok(/look: uiLookOn_\(\)/.test(web), 'boot carries look');
+  const look = fs.readFileSync(path.join(dir, 'TjLook.html'), 'utf8');
+  assert.ok(/if \(!boot\.look\) return;/.test(look), 'the page adds nothing when look is off');
+  ['Journal', 'Admin', 'Respond', 'Panel'].forEach(p => assert.ok(fs.readFileSync(path.join(dir, p + '.html'), 'utf8').includes("include('TjLook')"), p + ' includes TjLook'));
+});
+
 console.log('\n' + passed + ' tests passed');
