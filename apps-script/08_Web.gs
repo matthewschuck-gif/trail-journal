@@ -49,6 +49,7 @@ const WEB_DEFAULTS_ = [
   ['PANEL_DAYS', 'Mon,Tue,Wed,Thu,Fri', 'Trailback: the days the autopilot may put a panel on (e.g. Tue,Thu). Staff can schedule any school day by hand.'],
   ['PANEL_MIN_SEATS', '3', 'Autopilot: fewer staff than this signed up 2 school days before = a second seat call.'],
   ['TRAILBACK_AUTO_CLOSE', 'ON', 'Trailback: ON = when the check-in adult marks every action Done, the case closes as completed by itself (Master Log Resolved + the Clash point). OFF = staff close it. Nothing ever reverts by itself.'],
+  ['UI_LOOK', 'ON', 'Look (Dec 2026): ON = line icons in the admin menu, icon cards for grade / place / team on the journal welcome screen, and drawn header emblems. OFF = the emoji look. Nothing else changes.'],
   ['LEGACY_API', 'ON', 'ON while the old GitHub pages are still in use. Set OFF after the switch: the old token route then only takes the exit auto-save.'],
   ['PANEL_APPROVERS', '', 'Trailback Panel: emails (comma separated) allowed to approve a plan. Blank = anyone signed in on the staff link.'],
   ['TRAILBACK_CLASH_POINTS', '1', 'Trailback Panel: Clash of Classes points for a completed plan (after staff approve the request).'],
@@ -59,6 +60,9 @@ const WEB_DEFAULTS_ = [
   ['TRAILBACK_REFERRAL_FORM_ID', '19qZF3mndYFktrkrwHZz-lr5IGSJUAoU46w99rUTShvc', 'Trailback Panel: the "Trailback Panel Staff Referral" Google Form. Connect it from the menu.'],
 ];
 const PAGES_ = { journal: 'Journal', respond: 'Respond', admin: 'Admin', panel: 'Panel', followup: 'Followup', signup: 'Signup', checkin: 'Checkin', givget: 'GiveGet', consent: 'Consent', outcomes: 'Outcomes', selfcheck: 'Selfcheck', repaired: 'Repaired' };
+
+/** UI_LOOK (Settings): the look refresh is on unless the row says OFF. Sent to every page in boot.look. */
+function uiLookOn_() { return String(webSetting_('UI_LOOK') || '').trim().toUpperCase() !== 'OFF'; }
 
 function webSetting_(key) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WEB_SETTINGS_TAB_);
@@ -116,7 +120,7 @@ function serveTrailPage_(e) {
   try { token = getProp_('APP_TOKEN'); } catch (err) { /* not set: exit auto-save just won't send */ }
   t.boot = JSON.stringify({
     page: page, staff: staffEmail_(), staffAdmin: staffAdminEmail_(), staffLink: staffLinkFor_(page), siteUrl: webSetting_('SITE_URL').replace(/\/+$/, ''),
-    beaconUrl: webSetting_('STUDENT_EXEC_URL') || ScriptApp.getService().getUrl(), beaconToken: token,
+    beaconUrl: webSetting_('STUDENT_EXEC_URL') || ScriptApp.getService().getUrl(), beaconToken: token, look: uiLookOn_(),
     params: p,
   });
   return t.evaluate()

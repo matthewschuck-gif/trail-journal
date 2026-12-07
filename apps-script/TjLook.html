@@ -1,0 +1,143 @@
+<style>
+/*
+ * Trail Journal look refresh (Dec 2026). Settings UI_LOOK: ON = line icons in the admin menu,
+ * icon cards on the journal's welcome pickers, line-drawn header emblems. OFF = the emoji look.
+ * Everything here is under html.tj-look, which the script below sets only when the server's
+ * boot says look is on (08_Web.gs uiLookOn_). Pure look: no handler, id or value changes.
+ * References (21st.dev catalog): "Icon Card Radio Group" (icon in a round badge + a radio dot)
+ * and "Animated Sidebar" (an active bar beside the open item). Own icons and palette.
+ */
+html.tj-look .tj-ic svg { width: 1em; height: 1em; display: block; }
+
+/* Header emblems: a drawn tent (or mountain on Your Side) instead of the emoji */
+html.tj-look .header-emblem.tj-ic, html.tj-look .hdr-emblem.tj-ic, html.tj-look .sb-mark.tj-ic, html.tj-look .login-logo.tj-ic {
+  display: inline-flex; align-items: center; justify-content: center;
+}
+html.tj-look .header-emblem.tj-ic { font-size: 22px; color: #1e190f; }
+html.tj-look .hdr-emblem.tj-ic { width: 38px; height: 38px; border-radius: 11px; font-size: 20px;
+  background: linear-gradient(140deg, #e3c46a, #b58f34); color: #1e190f;
+  box-shadow: 0 2px 8px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.35); }
+html.tj-look .sb-mark.tj-ic { font-size: 19px; color: #0d1117;
+  background: linear-gradient(140deg, #e3c46a, #b58f34); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 4px 14px rgba(201,168,76,.18); }
+html.tj-look .login-logo.tj-ic { font-size: 30px; width: 64px; height: 64px; border-radius: 18px; color: #0d1117;
+  background: linear-gradient(140deg, #e3c46a, #b58f34); box-shadow: 0 10px 30px rgba(201,168,76,.22); }
+
+/* Admin menu: line icons, a gold bar beside the open page */
+html.tj-look .sb-item { position: relative; }
+html.tj-look .sb-item .si:not(.tj-ic) { visibility: hidden; }
+html.tj-look .sb-item .si.tj-ic { font-size: 17px; width: 20px; display: inline-flex; justify-content: center; color: var(--subtle); transition: color .15s, transform .15s; }
+html.tj-look .sb-item:hover .si.tj-ic { color: var(--text); transform: translateX(1px); }
+html.tj-look .sb-item.active .si.tj-ic { color: var(--gold); }
+html.tj-look .sb-item.active::before { content: ''; position: absolute; left: -8px; top: 7px; bottom: 7px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--gold); animation: tjBar .22s ease-out; }
+html.tj-look .sb-item:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+html.tj-look .sb-section { padding-top: 18px; }
+html.tj-look .sb-out { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+html.tj-look .sb-out .tj-ic { font-size: 15px; }
+html.tj-look .stat-card, html.tj-look .chart-card { transition: border-color .2s, transform .2s, box-shadow .2s; }
+html.tj-look .stat-card:hover { border-color: rgba(201,168,76,.35); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+@keyframes tjBar { from { transform: scaleY(.3); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
+
+/* Journal welcome: grade, place and team pickers become icon cards with a radio dot */
+html.tj-look #location-picker, html.tj-look #grade-picker, html.tj-look #team-picker { gap: 10px; }
+html.tj-look #location-picker .location-btn, html.tj-look #grade-picker .grade-btn, html.tj-look #team-picker .team-btn {
+  position: relative; border-width: 2px; border-radius: 14px; opacity: .78;
+  transition: opacity .18s, transform .18s, box-shadow .18s, border-color .18s;
+}
+html.tj-look #location-picker .location-btn { min-width: 118px; min-height: 96px; padding: 14px 12px 10px; gap: 8px; font-size: .6rem; }
+html.tj-look #location-picker .location-btn .sq-icon:not(.tj-ic) { visibility: hidden; }
+html.tj-look #location-picker .location-btn .sq-icon.tj-ic,
+html.tj-look #grade-picker .grade-btn .sq-icon {
+  width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.6); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); font-size: 19px;
+}
+html.tj-look #grade-picker .grade-btn .sq-icon { font-family: 'Fraunces', serif; font-weight: 700; font-size: 1.1rem; }
+html.tj-look #location-picker .location-btn::after, html.tj-look #grade-picker .grade-btn::after, html.tj-look #team-picker .team-btn::after {
+  content: ''; position: absolute; top: 7px; right: 7px; width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid currentColor; opacity: .45; transition: opacity .18s, background .18s;
+}
+html.tj-look #location-picker .location-btn.selected::after, html.tj-look #grade-picker .grade-btn.selected::after, html.tj-look #team-picker .team-btn.selected::after {
+  opacity: 1; background: radial-gradient(circle, currentColor 0 2.5px, transparent 3px);
+}
+html.tj-look #location-picker .location-btn:hover, html.tj-look #grade-picker .grade-btn:hover, html.tj-look #team-picker .team-btn:hover { opacity: 1; transform: translateY(-2px); }
+html.tj-look #location-picker .location-btn.selected, html.tj-look #grade-picker .grade-btn.selected, html.tj-look #team-picker .team-btn.selected {
+  opacity: 1; transform: translateY(-2px); border-color: var(--gold) !important;
+  box-shadow: 0 0 0 3px rgba(201,168,76,.22), 0 8px 22px rgba(0,0,0,.18);
+}
+html.tj-look #location-picker .location-btn.selected .sq-icon.tj-ic { background: #fff; animation: tjPop .25s ease-out; }
+html.tj-look .squad-btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+@keyframes tjPop { 0% { transform: scale(.85); } 70% { transform: scale(1.08); } 100% { transform: scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  html.tj-look .sb-item.active::before, html.tj-look #location-picker .location-btn.selected .sq-icon.tj-ic { animation: none; }
+  html.tj-look .squad-btn, html.tj-look .sb-item .si.tj-ic, html.tj-look .stat-card { transition: none; }
+}
+</style>
+<script>
+(function () {
+  var boot = window.TJ_BOOT || {};
+  if (!boot.look) return; /* UI_LOOK is OFF (or an old deployment): keep the emoji look */
+  document.documentElement.classList.add('tj-look');
+
+  /* Line icons, lucide style (24 grid, round caps), drawn for Trail Journal. */
+  var I = {
+    tent: '<path d="M2 21h20"/><path d="M4.5 21 12 5.5 19.5 21"/><path d="m12 21-3-6h6l-3 6"/><path d="M10.5 3 12 5.5 13.5 3"/>',
+    mountain: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/><path d="m6 9 2 2 2-2"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    list: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+    pencil: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="m15 5 4 4"/>',
+    sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4M5 17v4M3 19h4"/>',
+    blocks: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M13 5h6a2 2 0 0 1 2 2v3M5 13v6a2 2 0 0 0 2 2h3"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+    trend: '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+    trophy: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+    sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+    arc: '<path d="M3 3v18h18"/><path d="M7 16c3 0 3-7 6-7s3 4 7-1"/>',
+    utensils: '<path d="M3 2v7a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V2M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6a2 2 0 0 0 2 2h3zm0 0v7"/>',
+    sunrise: '<path d="M12 2v6M4.9 10.9l1.4 1.4M2 18h2M20 18h2M17.7 12.3l1.4-1.4M22 22H2M8 6l4-4 4 4M16 18a4 4 0 0 0-8 0"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+    office: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+    compass: '<circle cx="12" cy="12" r="10"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3z"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>'
+  };
+  function svg(name) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + I[name] + '</svg>';
+  }
+  function put(el, name) {
+    if (!el || !I[name]) return;
+    el.innerHTML = svg(name);
+    el.classList.add('tj-ic');
+  }
+
+  var NAV = { dashboard: 'grid', submissions: 'list', 'import': 'inbox', editor: 'pencil', prompts: 'sparkles', widgets: 'blocks',
+    peaks: 'image', notifications: 'bell', letters: 'mail', patterns: 'trend', responders: 'mountain', trailback: 'tent',
+    clash: 'trophy', 'export': 'sheet', followup: 'calendar', longitudinal: 'arc' };
+  var PLACE = { 'Lunch Detention': 'utensils', 'Morning Detention': 'sunrise', 'Afterschool Detention': 'clock',
+    'Removal from Lunch': 'ban', 'Office': 'office', 'ISS': 'compass', 'Camp Mountaineer': 'tent', 'Other': 'pencil' };
+
+  function apply() {
+    var emblem = boot.page === 'respond' ? 'mountain' : 'tent';
+    document.querySelectorAll('.header-emblem, .hdr-emblem, .sb-mark, .login-logo').forEach(function (el) { put(el, emblem); });
+    document.querySelectorAll('.sb-item[id^="nav-"]').forEach(function (b) {
+      var si = b.querySelector('.si');
+      if (!si) return;
+      if (NAV[b.id.slice(4)]) put(si, NAV[b.id.slice(4)]);
+      else si.classList.add('tj-ic'); /* unknown item: keep its emoji, just show it */
+    });
+    var out = document.querySelector('.sb-out');
+    if (out && !out.querySelector('.tj-ic')) { var s = document.createElement('span'); out.insertBefore(s, out.firstChild); put(s, 'logout'); }
+    document.querySelectorAll('#location-picker .location-btn').forEach(function (b) {
+      var ic = b.querySelector('.sq-icon');
+      if (!ic) return;
+      if (PLACE[b.getAttribute('data-loc')]) put(ic, PLACE[b.getAttribute('data-loc')]);
+      else ic.classList.add('tj-ic');
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply); else apply();
+})();
+</script>
