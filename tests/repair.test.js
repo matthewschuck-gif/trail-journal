@@ -271,6 +271,36 @@ test('Redemption at the Summit: 75 points to the squad on Clash (name only if th
   assert.strictEqual(w2.clashEvents.rows[1][1], 'Redemption: a Gold climber reached the Summit');
 });
 
+test('Trail Guide points (22_GuidePoints.gs): ticked student panelists each get a pending Clash request for their own squad; points reach Clash only when staff approve; once per guide per case', () => {
+  const w = world({ settings: [['TRAILBACK_EMAILS', 'ON', ''], ['TRAILBACK_COORDINATOR_EMAIL', 'kelly@easdpa.org', '']] });
+  const tabs = { events: w.clashEvents };
+  w.SpreadsheetApp.openById = id => id === '1wF01Limr7uO36DRGC6qh3XfYA7dBdXEfGRWuasmEf0w' ? { getSheetByName: n => tabs[n] || null, insertSheet: n => (tabs[n] = makeSheet([])) } : null;
+  const pm = w.SpreadsheetApp.getActiveSpreadsheet().insertSheet('Panel Members');
+  pm.rows.push(['Name', 'Email', 'Role', 'Active', '800#', 'Squad'],
+    ['Ms. Dean', 'dean@easdpa.org', 'Staff', true, '', ''],
+    ['Riley Guide', '', 'Student', true, '8070001', 'Purple'],
+    ['Sam Guide', '8070002@gomounts.org', 'Student', true, '', 'Black'],
+    ['Old Guide', '', 'Student', false, '8070003', 'Gold']);
+  const id = heardWithPlan(w, [PLAN[0]]);
+  w.genericUpdate_('panel_cases', { case_id: id }, { status: 'closed_completed' });
+  w.user.email = 'dean@easdpa.org';
+  const list = w.call({ action: 'summitList', payload: {} }).data;
+  assert.deepStrictEqual(J(list.guides), [{ id: '8070001', name: 'Riley Guide', squad: 'Purple' }, { id: '8070002', name: 'Sam Guide', squad: 'Black' }], 'active Student rows with an 800# (or a student email) and a squad');
+  assert.strictEqual(list.guidePoints, 10);
+  const r = w.call({ action: 'summitSave', payload: { case_id: id, answers: { proud: 'I owned it' }, guides: ['8070001', '8070002', '8070001'] } });
+  assert.ok(r.ok, r.error);
+  const reqs = w.genericQuery_('clash_requests', {}).filter(x => /^trail_guide/.test(x.source));
+  assert.deepStrictEqual(J(reqs.map(x => [x.squad, Number(x.points), x.status])), [['PURPLE', 10, 'pending'], ['BLACK', 10, 'pending']], 'one per guide, waiting for approval');
+  assert.strictEqual(w.clashEvents.rows.filter(x => /Trail Guide/.test(x[1])).length, 0, 'nothing on Clash before approval');
+  w.user.email = 'kelly@easdpa.org';
+  const d = w.call({ action: 'decideClashRequest', payload: { id: reqs[0].id, decision: 'approve' } });
+  assert.ok(d.ok, d.error);
+  const ev = w.clashEvents.rows.find(x => /Trail Guide/.test(x[1]));
+  assert.deepStrictEqual(J([ev[1], ev[9]]), ['Trail Guide: sat on a Summit panel', 10], 'Purple gets 10');
+  w.requestGuidePoints_(w.getCase_(id), ['8070001'], 'x');
+  assert.strictEqual(w.genericQuery_('clash_requests', {}).filter(x => /^trail_guide/.test(x.source)).length, 2, 'once per guide per case');
+});
+
 test('Trail Guide: 60 school days after the Summit with no new Master Log entry = eligible, the coordinator is told; a new entry means not yet', () => {
   const w = world({ settings: [['TRAILBACK_EMAILS', 'ON', ''], ['TRAILBACK_COORDINATOR_EMAIL', 'kelly@easdpa.org', ''], ['ACCOUNTABILITY_SHEET_ID', '1IVFnkQQvSvNSY_OZPMutPzkTqmJ1j5XYRoT9YvNy-v4', '']] });
   const old = new Date(); old.setDate(old.getDate() - 120); const longAgo = w.ymdOf_(old);
@@ -286,6 +316,110 @@ test('Trail Guide: 60 school days after the Summit with no new Master Log entry 
   assert.ok(w.sent.some(m => /Trail Guide/.test(m.subject) && m.to === 'kelly@easdpa.org'));
   assert.strictEqual(w.trailGuides_().length, 0, 'once');
   void b;
+});
+test('making it right: Logical Consequence ideas in the plan builder; the student checks in by 800# + first name; the affected staff answer "was the harm repaired?" once at day 10', () => {
+  const w = world({ settings: [['TRAILBACK_EMAILS', 'ON', ''], ['STUDENT_EXEC_URL', 'https://x/exec', '']] });
+  const ideasTab = makeSheet([['Behavior', 'Logical consequence (what the student does)', 'Where / with whom', 'Added by'], ['Damage / vandalism', 'Repair what was damaged with the custodian', 'Custodian', '']]);
+  const base = w.SpreadsheetApp.openById;
+  w.SpreadsheetApp.openById = id => id === ACC_ID ? { getSheetByName: n => n === 'Logical Consequence Ideas' ? ideasTab : base(id).getSheetByName(n) } : base(id);
+  const ideas = w.call({ action: 'actionIdeas', payload: {} }).data.ideas;
+  assert.ok(ideas.some(i => i.idea === 'Repair what was damaged with the custodian' && i.menu === 'Repair' && i.test === 'With: Custodian'));
+
+  const today = w.todayYmd_();
+  const id = heardWithPlan(w, PLAN, { followup_dates: { checkin_3: today, checkin_10: today, checkin_30: '2099-02-01' } });
+  w.step(id, 'edit', { fields: { affected_staff: 'Ms. Sub <sub@easdpa.org>' } });
+  // The student self check-in (public: no sign-in).
+  w.user.email = '';
+  assert.ok(/No open Trailback plan/.test(w.call({ action: 'selfcheckLookup', payload: { id: '8012345', first: 'Sam' } }).error), 'the first name has to match');
+  const look = w.call({ action: 'selfcheckLookup', payload: { id: '801-2345', first: 'pat' } }).data;
+  assert.strictEqual(look.first, 'Pat');
+  assert.strictEqual(look.actions.length, 2);
+  assert.ok(!JSON.stringify(look).includes('dean@'), 'no adult emails on the student page');
+  const a1 = look.actions[0].id;
+  assert.ok(w.call({ action: 'selfcheckSave', payload: { id: '8012345', first: 'Pat', answers: { [a1]: 'done' }, notes: { [a1]: 'Deleted it' }, note: 'Need help with the PSA' } }).ok);
+  w.user.email = 'dean@easdpa.org';
+  const mine = w.call({ action: 'repairCheckins', payload: {} }).data.cases[0];
+  assert.strictEqual(mine.student_checkin.answers[a1], 'done');
+  assert.strictEqual(mine.student_checkin.note, 'Need help with the PSA');
+  // The morning emails: the student's link, and the one-click question to the affected staff (once).
+  w.sent.length = 0;
+  w.selfcheckReminders_(false);
+  assert.ok(w.sent.some(m => m.to === '8012345@gomounts.org' && m.htmlBody.includes('page=selfcheck')));
+  w.harmRepairedEmails_(false); w.harmRepairedEmails_(false);
+  const harm = w.sent.filter(m => /harm repaired/.test(m.subject));
+  assert.strictEqual(harm.length, 1, 'once');
+  assert.strictEqual(harm[0].to, 'sub@easdpa.org');
+  const t = harm[0].htmlBody.match(/page=repaired&amp;t=([a-z0-9]+)&amp;a=partly/)[1];
+  w.user.email = '';
+  assert.strictEqual(w.call({ action: 'harmAnswer', payload: { t, a: 'partly' } }).data.answer, 'partly');
+  assert.ok(w.call({ action: 'harmAnswer', payload: { t, a: 'partly', note: 'Better, not all the way' } }).ok);
+  w.user.email = 'dean@easdpa.org';
+  const after = w.call({ action: 'repairCheckins', payload: {} }).data.cases[0];
+  assert.deepStrictEqual([after.harm.answer, after.harm.note], ['partly', 'Better, not all the way']);
+  assert.ok(/not complete/.test(w.call({ action: 'harmAnswer', payload: { t: 'x', a: 'yes' } }).error));
+});
+
+test('the Accountability Form can log a Trailback follow-up as the check-in (with the tools key)', () => {
+  const w = world();
+  w.props.TRAILBACK_API_KEY = 'k1';
+  const id = heardWithPlan(w, PLAN);
+  w.user.email = '';
+  assert.ok(/Wrong or missing/.test(w.post({ action: 'logTrailbackCheckin', key: 'nope', payload: { student_id: '8012345' } }).error));
+  const r = w.post({ action: 'logTrailbackCheckin', key: 'k1', caller: 'Accountability Log', payload: { student_id: '801-2345', which: 'next', how: 'On track', note: 'Took the post down', by: 'Ms. AP' } });
+  assert.ok(r.ok, r.error);
+  assert.deepStrictEqual([r.data.logged, r.data.n], [true, 3]);
+  w.user.email = 'kelly@easdpa.org';
+  const c = w.call({ action: 'trailbackCase', payload: { case_id: id } }).data;
+  assert.ok(/On track\. Took the post down/.test(c.checkin_notes[3].note));
+  assert.strictEqual(c.checkin_notes[3].by, 'Ms. AP');
+  // "extra" = the next one not logged yet (10).
+  w.user.email = '';
+  assert.strictEqual(w.post({ action: 'logTrailbackCheckin', key: 'k1', payload: { student_id: '8012345', which: 'extra' } }).data.n, 10);
+  assert.strictEqual(w.post({ action: 'logTrailbackCheckin', key: 'k1', payload: { student_id: '8099999' } }).data.logged, false, 'no open plan');
+});
+
+
+test('Trailback Plan doc: made at submit like the DR / JL / TG plans (strengths, climb, plan table, check-ins, signatures), linked on the case; menu and staff action; OFF = none', () => {
+  const w = world();
+  const docs = [];
+  const fakeText = () => { const t = { setBold: () => t, setFontSize: () => t, setForegroundColor: () => t, setItalic: () => t }; return t; };
+  const para = text => { const p = { text, getText: () => text, editAsText: fakeText, setSpacingBefore: () => p, setSpacingAfter: () => p, setGlyphType: () => p, getType: () => 'PARAGRAPH', asParagraph: () => p }; return p; };
+  w.DocumentApp = { ElementType: { PARAGRAPH: 'PARAGRAPH' }, GlyphType: { BULLET: 'B' }, create: title => {
+    const parts = [], body = { parts, setMarginTop: () => body, setMarginBottom: () => body, setMarginLeft: () => body, setMarginRight: () => body,
+      appendParagraph: t => { parts.push(['p', t]); return para(t); }, appendListItem: t => { parts.push(['li', t]); return para(t); },
+      appendTable: rows => { parts.push(['table', rows]); const cell = () => ({ setBackgroundColor() {}, editAsText: fakeText }); return { getCell: cell, getNumRows: () => rows.length }; },
+      getChild: () => para('x'), removeChild() {} };
+    const d = { title, body, getBody: () => body, saveAndClose() {}, getId: () => 'doc' + docs.length, getUrl: () => 'https://docs.google.com/document/d/doc' + docs.length };
+    docs.push(d); return d; } };
+  w.DriveApp = { getFileById: () => ({ moveTo() {} }), getFolderById: () => ({}) };
+  const id = heardWithPlan(w, PLAN, { panel_strengths: [{ panelist: 'A', strength: 'You are a people person' }, { panelist: 'B', strength: 'You know your way around a bike.' }],
+    strengths_notes: 'You stick with hard things' });
+  assert.strictEqual(docs.length, 1, 'made at submit');
+  const d = docs[0], flat = JSON.stringify(d.body.parts);
+  assert.strictEqual(d.title, 'Trailback Plan - PQ');
+  assert.ok(/Pat Quill  \|  Grade 8  \|  Panel: \w+day, /.test(flat), 'header line');
+  ['WHAT WE SEE IN YOU', 'YOUR CLIMB', 'YOUR PLAN', 'YOUR PEOPLE AND CHECK-INS'].forEach(h => assert.ok(flat.includes(h), h));
+  assert.ok(flat.includes('You are a people person.') && flat.includes('You stick with hard things.'));
+  assert.ok(flat.includes('Posts first, thinks later.'));
+  assert.ok(flat.includes('This plan takes the place of your after school detention.'));
+  const plan = d.body.parts.find(p => p[0] === 'table' && /Staff Signature/.test(p[1][0][0]))[1];
+  assert.deepStrictEqual(J(plan[1].slice(1)), ['Delete the post and apologize to the classmate.', 'Dean', 'The classmate says it happened.']);
+  assert.strictEqual(plan[3][1], 'Show up for your check-ins.');
+  const ck = d.body.parts.find(p => p[0] === 'table' && p[1][0][0] === 'CHECK-IN')[1];
+  assert.strictEqual(ck.length, 4);
+  assert.ok(/Week of/.test(ck[1][1]) && /Date: _+/.test(ck[1][1]));
+  assert.ok(/Student/.test(JSON.stringify(d.body.parts[d.body.parts.length - 1])) && /Mr\. Schuck/.test(JSON.stringify(d.body.parts[d.body.parts.length - 1])));
+  const c = w.call({ action: 'trailbackCase', payload: { case_id: id } }).data;
+  assert.ok(/docs\.google\.com/.test(c.plan_doc_url));
+  // The staff action makes another one.
+  const r = w.call({ action: 'makePlanDoc', payload: { case_id: id } });
+  assert.ok(r.ok, r.error);
+  assert.strictEqual(docs.length, 2);
+  // OFF: nothing at submit.
+  const w2 = world({ settings: [['TRAILBACK_PLAN_DOCS', 'OFF', '']] });
+  w2.DocumentApp = w.DocumentApp; w2.DriveApp = w.DriveApp;
+  heardWithPlan(w2, PLAN);
+  assert.strictEqual(docs.length, 2);
 });
 
 console.log('\n' + passed + ' tests passed');

@@ -44,6 +44,7 @@
   .hidden { display: none; }
   .summit { border-color: var(--gold); background: linear-gradient(180deg, #fff8e8, var(--cream)); }
   .summit label { display: block; font-size: 14px; font-weight: 600; margin-top: 12px; }
+  .summit label.guide { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-top: 6px; }
   .done-list { margin: 8px 0 0 18px; font-size: 14px; }
   button:focus-visible, input:focus, textarea:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
 </style>
@@ -87,7 +88,13 @@
     art.id = 'case-' + c.case_id;
     art.appendChild(el('div', 'who', c.student_name || 'A student'));
     art.appendChild(el('div', 'sub', [c.grade ? 'Grade ' + c.grade : '', c.squad ? c.squad + ' squad' : '', c.behavior_type].filter(Boolean).join(' · ')));
-    if (c.next_checkin) art.appendChild(el('span', 'due', c.next_checkin.n + '-school-day check-in' + (c.next_checkin.date ? ' · ' + nice(c.next_checkin.date) : '')));
+    if (c.next_checkin) art.appendChild(el('span', 'due', (c.next_checkin.n === 3 ? 'Next-day' : c.next_checkin.n + '-school-day') + ' check-in' + (c.next_checkin.date ? ' · ' + nice(c.next_checkin.date) : '')));
+    if (c.student_checkin) {
+      var sc = c.student_checkin, said = { done: 'done', partly: 'partly', not_yet: 'not yet' };
+      art.appendChild(el('p', 'sub', '🧒 The student checked in ' + nice(String(sc.at).slice(0, 10)) + ': ' + c.actions.map(function (a) {
+        return sc.answers && sc.answers[a.id] ? a.action + ' (' + said[sc.answers[a.id]] + ')' : ''; }).filter(Boolean).join('; ') + (sc.note ? '. "' + sc.note + '"' : '')));
+    }
+    if (c.harm) art.appendChild(el('p', 'sub', '🤝 Affected staff: harm repaired? ' + ({ yes: 'Yes', partly: 'Partly', no: 'Not yet' })[c.harm.answer] + (c.harm.note ? ' ("' + c.harm.note + '")' : '')));
     var marks = {}, notes = {}, overall = '';
     if (!c.actions.length) art.appendChild(el('p', 'sub', 'No actions on this case (it was made before the plan tracker). Use the note below.'));
     c.actions.forEach(function (a) {
@@ -142,6 +149,7 @@
       sec('What the adults noticed', a.noticed) + '<div class="f">Ephrata Middle School · Camp Mountaineer · ' + e(String(v.summit_at || '').slice(0, 10)) + '</div></div></body></html>');
     w.document.close(); setTimeout(function () { w.focus(); w.print(); }, 400);
   }
+  var guides = { list: [], points: 0 };
   function summitForm(v, qs) {
     var art = el('article', 'case summit');
     art.appendChild(el('div', 'who', '🏔️ ' + (v.student_name || 'A student')));
@@ -160,13 +168,24 @@
       seg2.appendChild(b2);
     });
     art.appendChild(seg2);
+    // Trail Guides: student panelists earn their own squad points (staff approve them).
+    var guideBoxes = [];
+    if (guides.list.length && guides.points) {
+      art.appendChild(el('label', '', '🧭 Trail Guides who sat on this Summit (' + guides.points + ' points each to their own squad, after staff approve)'));
+      guides.list.forEach(function (g) {
+        var row = el('label', 'guide'); var cb = el('input'); cb.type = 'checkbox'; cb.value = g.id;
+        row.appendChild(cb); row.appendChild(document.createTextNode(' ' + g.name + (g.squad ? ' · ' + g.squad : '')));
+        art.appendChild(row); guideBoxes.push(cb);
+      });
+    }
     if (v.family) art.appendChild(el('div', 'k', 'The family gets the Summit card by email when you save.'));
     var b = el('button', 'save', 'Save the Summit'); b.type = 'button';
     b.addEventListener('click', function () {
       var ans = {}; Object.keys(inputs).forEach(function (k) { ans[k] = inputs[k].value; });
       b.disabled = true;
-      call('summitSave', { case_id: v.case_id, answers: ans, noticed: nt.value, present: pr.value, share_name: share }).then(function (saved) {
-        say('🏔️ Saved. ' + (saved.redemption ? saved.redemption + ' Redemption points went to the squad on Clash. ' : '') + (saved.warnings && saved.warnings.length ? '(' + saved.warnings.join(' ') + ') ' : '') + 'Print the Summit card below.'); summitCard(saved); return loadSummits();
+      var picked = guideBoxes.filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+      call('summitSave', { case_id: v.case_id, answers: ans, noticed: nt.value, present: pr.value, share_name: share, guides: picked }).then(function (saved) {
+        say('🏔️ Saved. ' + (saved.redemption ? saved.redemption + ' Redemption points went to the squad on Clash. ' : '') + (saved.guideRequests ? saved.guideRequests + ' Trail Guide point request' + (saved.guideRequests === 1 ? '' : 's') + ' wait for approval in Admin. ' : '') + (saved.warnings && saved.warnings.length ? '(' + saved.warnings.join(' ') + ') ' : '') + 'Print the Summit card below.'); summitCard(saved); return loadSummits();
       }).catch(function (e) { b.disabled = false; say(e.message, true); });
     });
     art.appendChild(b);
@@ -174,6 +193,7 @@
   }
   function loadSummits() {
     return call('summitList').then(function (d) {
+      guides = { list: d.guides || [], points: d.guidePoints || 0 };
       var box = $('summits'); box.textContent = '';
       if (!d.toHold.length && !d.held.length) { box.appendChild(el('div', 'empty', 'No finished plans yet.')); return; }
       d.toHold.forEach(function (v) { box.appendChild(summitForm(v, d.questions)); });

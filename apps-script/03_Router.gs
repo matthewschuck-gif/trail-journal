@@ -50,7 +50,8 @@ function handleRequest_(e, method) {
       };
     }
 
-    delete body._staffEmail; // only tjCall (08_Web.gs) sets this, from the Google sign-in
+    delete body._staffEmail; // only tjCall (08_Web.gs) sets these, from the Google sign-in
+    delete body._staffAdmin;
     delete body._caller;
     // Other EMS tools (Accountability system, Climb-er) reach two Trailback actions with their
     // own key (Script Property TRAILBACK_API_KEY), even after LEGACY_API is OFF. 12_TrailbackCases.gs
@@ -99,6 +100,9 @@ function dispatch_(body) {
         break;
       case 'trailbackCases': // 12_TrailbackCases.gs
         result = trailbackCases_(body);
+        break;
+      case 'makePlanDoc': // 20_PlanDoc.gs
+        result = makePlanDocAction_(body);
         break;
       case 'trailbackCase':
         result = trailbackCase_(body);
@@ -161,6 +165,16 @@ function dispatch_(body) {
       // The family consent page (17_Pipeline.gs): public, by its one-time link.
       case 'trailbackOutcomes': // 18_Outcomes.gs (leads + coordinator)
         result = trailbackOutcomes_(body);
+        break;
+      // Making it right (19_MakeItRight.gs): public, the student's 800# + first name, or a one-time link.
+      case 'selfcheckLookup':
+        result = selfcheckLookup_(body);
+        break;
+      case 'selfcheckSave':
+        result = selfcheckSave_(body);
+        break;
+      case 'harmAnswer':
+        result = harmAnswer_(body);
         break;
       case 'consentLookup':
         result = consentLookup_(body);

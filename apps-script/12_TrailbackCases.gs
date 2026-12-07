@@ -143,7 +143,7 @@ function createTrailbackCase_(body) {
 }
 
 // ── MOVING A CASE ───────────────────────────────────────────────────
-const EDITABLE_CASE_FIELDS_ = ['student_id', 'student_name', 'grade', 'squad', 'behavior_type', 'referring_staff', 'family_email',
+const EDITABLE_CASE_FIELDS_ = ['student_id', 'student_name', 'grade', 'squad', 'behavior_type', 'referring_staff', 'family_email', 'affected_staff',
   'consequence_type', 'consequence_original_date', 'master_log_row', 'checkin_person', 'completion_criteria',
   'incident_summary', 'behavior_pattern'];
 
@@ -152,10 +152,28 @@ function isWednesday_(ymd) {
   return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)).getUTCDay() === 3;
 }
 
+// Panels can be on any school day. Settings PANEL_DAYS (e.g. "Mon,Wed,Fri") narrows the days the
+// autopilot picks; staff can still schedule any school day by hand.
+const PANEL_DAY_NAMES_ = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+function dowOf_(ymd) { const p = ymd.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)).getUTCDay(); }
+function isSchoolWeekday_(ymd) { const w = dowOf_(ymd); return w > 0 && w < 6; }
+function panelDaysAllowed_() {
+  const raw = String(webSetting_('PANEL_DAYS') || '').toLowerCase();
+  const days = PANEL_DAY_NAMES_.map(function (n, i) { return raw.indexOf(n) > -1 ? i : -1; }).filter(function (i) { return i > 0 && i < 6; });
+  return days.length ? days : [1, 2, 3, 4, 5];
+}
+/** The soonest date (today or later) with a scheduled case, else today. */
+function nextPanelDay_(cases) {
+  const today = todayYmd_();
+  const dates = (cases || allCases_()).filter(function (c) { return c.status === 'scheduled' && ymdOf_(c.scheduled_date) >= today; })
+    .map(function (c) { return ymdOf_(c.scheduled_date); }).sort();
+  return dates[0] || today;
+}
+
 /**
  * body.payload: { case_id, op, ... }. ops and where they may start:
  *   offer (suggested) · consent (suggested, offered) · link_tj {trail_journal_id} (consented; sets tj_done)
- *   schedule {date: a Wednesday} (consented, tj_done, scheduled) · checkin {n: 3|10|30, note}
+ *   schedule {date: any school day} (consented, tj_done, scheduled) · checkin {n: 3|10|30, note}
  *   fixit {date?, note} · close_completed {reason?} · close_reverted {reason}
  *   (repair_in_progress, or heard_approved for reverted) · decline {reason} (before the panel)
  *   edit {fields} (any open case) · clear_flag (any)
@@ -194,9 +212,12 @@ function updateTrailbackCase_(body) {
       case 'schedule': {
         need(['consented', 'tj_done', 'scheduled'], 'schedule');
         const d = ymdOf_(p.date);
-        if (!d || !isWednesday_(d)) throw new Error('Panels are on Wednesdays. Pick a Wednesday.');
-        if (d < todayYmd_()) throw new Error('That Wednesday has already passed.');
+        if (!d || !isSchoolWeekday_(d)) throw new Error('Pick a school day (Monday to Friday).');
+        if (d < todayYmd_()) throw new Error('That day has already passed.');
         if (noSchoolDates_()[d]) throw new Error(d + ' is on the No School Dates tab.');
+        const maxDay = numSetting_('PANEL_MAX_CASES', 2);
+        const onDay = allCases_().filter(function (o) { return String(o.case_id) !== String(c.case_id) && ymdOf_(o.scheduled_date) === d && ['declined', 'closed_reverted'].indexOf(o.status) === -1; }).length;
+        if (onDay >= maxDay) throw new Error(d + ' already has ' + onDay + ' case' + (onDay === 1 ? '' : 's') + ' (the most is ' + maxDay + ' a day). Pick another day.');
         patch = { status: 'scheduled', scheduled_date: d };
         note = note || ('Panel ' + d);
         break;
@@ -310,6 +331,7 @@ function casePanelSubmitted_(caseId, record, by) {
   saveCase_(c, { status: 'repair_in_progress', checkin_3: d.checkin_3 || '', checkin_10: d.checkin_10 || '', checkin_30: d.checkin_30 || '',
     checkin_person: record.followup_person || (actions[0] && actions[0].adult) || '', completion_criteria: record.fu_criteria || tests,
     repair_actions: JSON.stringify(actions) }, by, c.status, 'Panel record submitted' + (actions.length ? ': ' + actions.length + ' action' + (actions.length === 1 ? '' : 's') : ''));
+  autoPlanDoc_(caseId, by); // 20_PlanDoc.gs: the Trailback Plan Google Doc
 }
 
 // ── TRAIL JOURNAL AUTO-LINK ─────────────────────────────────────────
@@ -381,9 +403,9 @@ function trailbackCases_(body) {
   try { linked = autoLinkTrailJournals_(); } catch (e) { console.error('autoLinkTrailJournals_: ' + e); }
   const cases = allCases_();
   const today = todayYmd_();
-  const wed = nextWednesday_(today);
+  const wed = nextPanelDay_(cases); // the next day with a panel (any school day); the key keeps its old name
   return {
-    today: today, wednesday: wed, linked: linked,
+    today: today, wednesday: wed, nextPanel: wed, linked: linked,
     cases: cases.sort(function (a, b) { return String(b.updated_at) < String(a.updated_at) ? -1 : 1; }),
     docket: cases.filter(function (c) { return c.status === 'scheduled' && c.scheduled_date === wed; }),
     counts: weeklyCounts_(cases, ymdOf_((body.payload && body.payload.week) || today) || today),
@@ -545,6 +567,8 @@ function trailbackDailyCheck() {
   try { pipelineDaily_(); } catch (e) { console.error(e); } // 17_Pipeline.gs: spot, remind, schedule, fill seats
   trailbackOverdueEmail_(false);
   try { repairReminders_(false); } catch (e) { console.error(e); } // 14_RepairPlan.gs: check-in links, due-soon and past-due notes
+  try { selfcheckReminders_(false); } catch (e) { console.error(e); } // 19_MakeItRight.gs: the student's self check-in link
+  try { harmRepairedEmails_(false); } catch (e) { console.error(e); } // 19_MakeItRight.gs: "was the harm repaired?" at day 10
 }
 
 function setupTrailbackTriggers() {
@@ -671,7 +695,7 @@ function onTrailbackReferral(e) {
 }
 
 // ── OTHER TOOLS (server to server) ──────────────────────────────────
-const TRAILBACK_API_ACTIONS_ = ['createTrailbackCase', 'trailbackCasesByStudent'];
+const TRAILBACK_API_ACTIONS_ = ['createTrailbackCase', 'trailbackCasesByStudent', 'logTrailbackCheckin'];
 
 /** doPost route for the Accountability system and Climb-er: { action, key, payload }. */
 function trailbackApi_(body) {
@@ -683,7 +707,26 @@ function trailbackApi_(body) {
     const f = Object.assign({}, call.payload, { status: call.payload.status === 'suggested' ? 'suggested' : 'offered' });
     return createCase_(f, call._caller);
   }
+  if (body.action === 'logTrailbackCheckin') return logCheckinFromTool_(call);
   return trailbackCasesByStudent_(call);
+}
+
+/**
+ * The Accountability Form's "Trailback Follow-Up" answer: { student_id, which: 'next'|'10'|'30'|'extra',
+ * how, note, by }. Logs that check-in on the student's open plan (the next one due when "extra" or
+ * blank). No open plan = a clear message, nothing changed.
+ */
+function logCheckinFromTool_(call) {
+  const p = call.payload || {}, sid = digits800_(p.student_id);
+  if (!/^80\d{5}$/.test(sid)) throw new Error('student_id (800#) is required.');
+  const open = allCases_().filter(function (c) { return digits800_(c.student_id) === sid && c.status === 'repair_in_progress'; })[0];
+  if (!open) return { logged: false, why: 'No open Trailback plan for that 800#.' };
+  const map = { next: 3, '1': 3, '3': 3, '10': 10, '30': 30 };
+  let n = map[String(p.which || '').toLowerCase()] || null;
+  if (!n) { const due = CHECKIN_SCHOOL_DAYS_.filter(function (k) { return !open.checkin_notes[k]; }); n = due[0] || 30; }
+  const note = [p.how ? 'How it is going: ' + p.how : '', p.note || ''].filter(String).join('. ');
+  updateTrailbackCase_({ _staffEmail: String(p.by || call._caller || 'Accountability form').slice(0, 80), payload: { case_id: open.case_id, op: 'checkin', n: n, note: note } });
+  return { logged: true, case_id: open.case_id, n: n };
 }
 
 function showTrailbackKey() {

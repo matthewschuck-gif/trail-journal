@@ -8,7 +8,8 @@
  * 3. Paste each 0N_*.gs file from this package into the Apps Script editor as its own file
  *    (File -> New -> Script file, name it to match, e.g. "01_Config").
  * 4. In the Apps Script editor: Project Settings -> Script Properties -> add:
- *      ANTHROPIC_API_KEY   = sk-ant-...          (Matt adds this directly, never in chat)
+ *      ANTHROPIC_API_KEY   = sk-ant-...          (Matt adds this directly, never in chat; or use the menu
+ *                           Trail Journal › AI: Claude or Gemini, which also saves GEMINI_API_KEY)
  *      APP_TOKEN            = <any random string you make up> (shared token, see 03_Router.gs)
  *      ADMIN_PASSWORD       = <a password for staff> (checked server-side, see 05_AdminAuth.gs)
  *      OFFICE_NOTIFY_EMAIL  = <office/record-keeping inbox> (OPTIONAL -- every submission,
@@ -240,7 +241,12 @@ const SCHEMA = {
     // How the student is doing since the panel, written once a day by Climb-er (Trailback.gs there).
     'climber_outcome', 'climber_outcome_at',
     // Redemption at the Summit (16_Summit.gs): the Clash points, the note home, Trail Guide eligibility.
-    'redemption_at', 'redemption_points', 'family_summit_sent_at', 'guide_eligible_at'],
+    'redemption_at', 'redemption_points', 'family_summit_sent_at', 'guide_eligible_at',
+    // Making it right (19_MakeItRight.gs): the student's own check-ins, and the affected staff's
+    // one-click answer 10 school days after the panel.
+    'student_checkins', 'affected_staff', 'harm_token', 'harm_asked_at', 'harm_repaired', 'harm_answered_at', 'harm_note',
+    // The Trailback Plan Google Doc made from the panel's plan (20_PlanDoc.gs).
+    'plan_doc_url'],
 };
 
 /**

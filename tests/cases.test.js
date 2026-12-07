@@ -51,6 +51,7 @@ function world(opts) {
       openById: id => id === ACC_ID ? { getSheetByName: n => n === 'Master Log' ? masterLog : null } : { getSheetByName: n => n === 'events' ? clashEvents : null },
       getUi: () => { throw new Error('no ui'); },
     },
+    CacheService: { getScriptCache: function () { const c = this.__c || (this.__c = {}); return { get: k => c[k] || null, put: (k, v) => { c[k] = v; }, remove: k => { delete c[k]; } }; } },
     Session: { getActiveUser: () => ({ getEmail: () => user.email }), getEffectiveUser: () => ({ getEmail: () => 'me@easdpa.org' }) },
     Utilities: { formatDate: d => d.toISOString().slice(0, 10), getUuid: () => Math.random().toString(16).slice(2, 10) + '-3456-7890-abcd-ef1234567890' },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -177,8 +178,10 @@ test('steps out of order are refused', () => {
   assert.ok(/Can't close/.test(w.step(c.case_id, 'close_completed').error));
   assert.ok(/Can't log a check-in/.test(w.step(c.case_id, 'checkin', { n: 3 }).error));
   w.step(c.case_id, 'consent');
-  const thu = wednesdayAfter(7).replace(/\d\d$/, d => String(Number(d) + 1).padStart(2, '0'));
-  assert.ok(/Wednesdays/.test(w.step(c.case_id, 'schedule', { date: thu }).error));
+  const plus = (ymd, n) => { const d = new Date(ymd + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const thu = plus(wednesdayAfter(7), 1), sat = plus(wednesdayAfter(7), 3);
+  assert.ok(/school day/.test(w.step(c.case_id, 'schedule', { date: sat }).error), 'not a Saturday');
+  assert.ok(w.step(c.case_id, 'schedule', { date: thu }).ok, 'any school day works (a Thursday)');
   assert.ok(/already passed/.test(w.step(c.case_id, 'schedule', { date: '2020-01-01' }).error));
 });
 
@@ -189,6 +192,18 @@ test('schedule refuses a Wednesday on the No School Dates tab', () => {
   const c = w.call({ action: 'createTrailbackCase', payload: offeredCase }).data;
   w.step(c.case_id, 'consent');
   assert.ok(/No School Dates/.test(w.step(c.case_id, 'schedule', { date: wed }).error));
+});
+
+test('schedule: at most 2 cases on one panel day; a declined case frees its spot', () => {
+  const wed = wednesdayAfter(14);
+  const w = world();
+  const ids = [0, 1, 2].map(i => { const c = w.call({ action: 'createTrailbackCase', payload: Object.assign({}, offeredCase, { student_id: '801000' + i, master_log_row: 'EMS-20261201-005' + i }) }).data; w.step(c.case_id, 'consent'); return c.case_id; });
+  assert.ok(w.step(ids[0], 'schedule', { date: wed }).ok);
+  assert.ok(w.step(ids[1], 'schedule', { date: wed }).ok);
+  assert.ok(w.step(ids[0], 'schedule', { date: wed }).ok, 'moving a case to its own day is fine');
+  assert.ok(/already has 2 cases/.test(w.step(ids[2], 'schedule', { date: wed }).error));
+  w.step(ids[1], 'decline', { reason: 'Family said no' });
+  assert.ok(w.step(ids[2], 'schedule', { date: wed }).ok);
 });
 
 test('close reverted: needs a reason, Master Log back to Scheduled with a note, flags admin, never books a date; email only when ON', () => {
@@ -375,14 +390,14 @@ test('trailbackCasesByStudent: status, dates and outcome only (no names, notes, 
 });
 
 // ── board ──
-test('board: weekly counts and the coming Wednesday docket', () => {
+test('board: weekly counts and the next panel day docket', () => {
   const w = world();
   const c = w.call({ action: 'createTrailbackCase', payload: offeredCase }).data;
   w.step(c.case_id, 'consent');
   const board = w.call({ action: 'trailbackCases', payload: {} }).data;
   assert.strictEqual(board.counts.offered, 1);
   assert.strictEqual(board.counts.accepted, 1);
-  assert.strictEqual(new Date(board.wednesday + 'T12:00:00Z').getUTCDay(), 3);
+  assert.strictEqual(board.nextPanel, board.today, 'no panel yet: today');
   assert.ok(Array.isArray(board.docket));
 });
 

@@ -219,6 +219,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
 }
 #exp-table tr:hover td { background: var(--navy3); }
 </style>
+<?!= include('TjLook'); ?>
 </head>
 <body>
 
@@ -228,7 +229,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
     <div class="login-logo">⛺</div>
     <h1>Trail Journal</h1>
     <p>Admin Dashboard — Staff Only</p>
-    <input type="password" class="login-inp" id="lpw" aria-label="Admin password" placeholder="Enter admin password" onkeydown="if(event.key==='Enter')doLogin()">
+    <input type="text" data-pw="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="login-inp" id="lpw" aria-label="Admin password" placeholder="Enter admin password" onkeydown="if(event.key==='Enter')doLogin()">
     <button class="login-btn" onclick="doLogin()">Sign In</button>
     <div class="login-err" id="lerr">Incorrect password. Try again.</div>
   </div>
@@ -1102,7 +1103,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
       <div id="tb-flags"></div>
 
       <div class="tb-section">
-        <h3 id="tb-docket-title">This Wednesday</h3>
+        <h3 id="tb-docket-title">Next panel</h3>
         <div id="tb-docket"><div class="empty"><p>Loading…</p></div></div>
       </div>
 
@@ -1239,7 +1240,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
     <div class="page" id="page-followup">
       <div class="page-hd">
         <h2>Follow-Up Tracker</h2>
-        <p>Two separate follow-up workflows live here: Trailback Panel sessions (3, 10 and 30 school-day check-ins) and single-event Trail Journal follow-ups (scheduled from the student's own final screen). They're tracked in different tables, so they get their own tabs below.</p>
+        <p>Two separate follow-up workflows live here: Trailback Panel sessions (check-ins the next school day, then 10 and 30 school days) and single-event Trail Journal follow-ups (scheduled from the student's own final screen). They're tracked in different tables, so they get their own tabs below.</p>
       </div>
 
       <div style="display:flex;gap:8px;margin-bottom:18px;border-bottom:1.5px solid var(--border)">
@@ -1253,7 +1254,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
         <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(92,61,143,.1) 0%,rgba(201,168,76,.08) 100%);border:1.5px solid rgba(92,61,143,.3);border-radius:12px;padding:14px 18px;margin:16px 0 20px">
           <div style="flex:1;min-width:180px">
             <div style="font-weight:700;font-size:.9rem;color:var(--text)">📅 Outlook Check-In Scheduler</div>
-            <div style="font-size:.78rem;color:var(--muted);margin-top:3px">Schedule Outlook calendar events at 3, 10 &amp; 30 school days — weekends and days off skipped, grade-timed. Or click any row below to schedule from an existing session.</div>
+            <div style="font-size:.78rem;color:var(--muted);margin-top:3px">Schedule Outlook calendar events the next school day, then at 10 &amp; 30 school days — weekends and days off skipped, grade-timed. Or click any row below to schedule from an existing session.</div>
           </div>
           <a href="https://trailjournal.org/panel/followup/" target="_blank" style="display:inline-block;padding:9px 18px;background:#5c3d8f;color:#fff;border-radius:8px;font-weight:700;font-size:.84rem;text-decoration:none;white-space:nowrap;box-shadow:0 2px 10px rgba(92,61,143,.3);transition:opacity .15s" onmouseover="this.style.opacity='.82'" onmouseout="this.style.opacity='1'">Open Scheduler →</a>
         </div>
@@ -1600,12 +1601,15 @@ async function saveOfficeRecordRecipients() {
 // ── AUTH ──────────────────────────────────────────────────────────────────
 // Password is checked server-side in Apps Script (05_AdminAuth.gs) -- never compared
 // client-side, unlike the original hardcoded check.
+// The staff password is traded for a session once (05_AdminAuth.gs tjStaffSignIn) and never stored.
+function tjSignIn_(pw) { return new Promise(function (ok, no) { google.script.run.withSuccessHandler(ok).withFailureHandler(no).tjStaffSignIn(pw); }); }
 async function doLogin() {
   const err = document.getElementById('lerr');
   err.style.display = 'none';
   const pw = document.getElementById('lpw').value;
-  ADMIN_PW_VALUE = pw;
+  document.getElementById('lpw').value = '';
   try {
+    ADMIN_PW_VALUE = await tjSignIn_(pw); // a session token, held in memory for this page only
     // A reflections read the staff password must unlock (matches no row). site_config reads are open
     // to students since 10/31, so they no longer prove the password.
     await callBackend({ action: 'query', table: 'reflections', filters: { session_id: '__login_check__' } }, /* admin */ true);
@@ -1614,12 +1618,13 @@ async function doLogin() {
     loadDash();
   } catch (e) {
     ADMIN_PW_VALUE = null;
-    err.textContent = 'Incorrect password. Try again.';
+    err.textContent = /Too many/.test(String(e && e.message)) ? 'Too many wrong passwords. Wait 10 minutes.' : 'Incorrect password. Try again.';
     err.style.display = 'block';
-    document.getElementById('lpw').value = '';
   }
 }
 function doLogout() {
+  try { if (ADMIN_PW_VALUE) google.script.run.tjStaffSignOut(ADMIN_PW_VALUE); } catch (e) { /* the session still ends on its own */ }
+  ADMIN_PW_VALUE = null;
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app-shell').style.display = 'none';
 }
@@ -2389,7 +2394,7 @@ function panelInitials(s) {
 function panelCheckins(d) {
   d = d || {};
   if (d.checkin_3 || d.checkin_10 || d.checkin_30)
-    return [[3,'3 school days'],[10,'10 school days'],[30,'30 school days']].map(([n,label]) => ({ label, date: d['checkin_'+n] || '' }));
+    return [[3,'Next school day'],[10,'10 school days'],[30,'30 school days']].map(([n,label]) => ({ label, date: d['checkin_'+n] || '' }));
   return [['two_days','2 days'],['one_week','1 week'],['two_weeks','2 weeks'],['one_month','1 month']].map(([k,label]) => ({ label, date: d[k] || '' }));
 }
 
@@ -2876,10 +2881,10 @@ function renderTrailbackBoard() {
     `<div class="tb-flag"><span>⚠️ <strong>${tbEsc(c.student_name || c.student_id)}</strong>: ${tbEsc(c.admin_flag)}${c.master_log_row ? ' (Entry ID ' + tbEsc(c.master_log_row) + ')' : ''}</span>
       <button class="flt-btn" onclick="tbStep('${tbEsc(c.case_id)}','clear_flag')">Done</button></div>`).join('');
 
-  document.getElementById('tb-docket-title').textContent = 'This Wednesday · ' + tbDay(TB.wednesday);
+  document.getElementById('tb-docket-title').textContent = 'Next panel · ' + tbDay(TB.nextPanel || TB.wednesday);
   document.getElementById('tb-docket').innerHTML = (TB.docket || []).length
     ? TB.docket.map(tbCard).join('') + `<a class="flt-btn" style="display:inline-block;text-decoration:none" href="https:\/\/trailjournal.org/panel/" target="_blank">⛺ Open the panel →</a>`
-    : '<div class="empty"><p>No cases scheduled for this Wednesday. Use <strong>Schedule</strong> on a consented case.</p></div>';
+    : '<div class="empty"><p>No panel scheduled yet. Use <strong>Schedule</strong> on a consented case.</p></div>';
 
   const groups = [['open', 'All open']].concat(TB_OPEN.map(s => [s, (TB.statuses || []).find(x => x.key === s)?.label || s]), [['closed', 'Closed']]);
   document.getElementById('tb-filters').innerHTML = groups.map(([key, label]) => {
@@ -2938,10 +2943,24 @@ function tbButtons(c) {
     case 'consented': return b('schedule', 'Schedule', 1) + b('link_tj', 'Link Trail Journal') + b('decline', 'Declined') + b('edit', 'Edit');
     case 'tj_done': return b('schedule', 'Schedule', 1) + b('decline', 'Declined') + b('edit', 'Edit');
     case 'scheduled': return b('schedule', 'Reschedule') + b('decline', 'Declined') + b('edit', 'Edit');
-    case 'heard_approved': return b('fixit', 'Fix-it meeting') + b('close_reverted', 'Close reverted');
-    case 'repair_in_progress': return b('checkin', 'Log check-in', 1) + b('fixit', 'Fix-it meeting') + b('close_completed', 'Close completed') + b('close_reverted', 'Close reverted') + b('edit', 'Edit');
+    case 'heard_approved': return b('fixit', 'Fix-it meeting') + b('close_reverted', 'Close reverted') + tbPlanDocButtons(c);
+    case 'repair_in_progress': return b('checkin', 'Log check-in', 1) + b('fixit', 'Fix-it meeting') + b('close_completed', 'Close completed') + b('close_reverted', 'Close reverted') + b('edit', 'Edit') + tbPlanDocButtons(c);
     default: return '';
   }
+}
+
+// The Trailback Plan Google Doc (20_PlanDoc.gs): open the newest one, or make one from the plan.
+function tbPlanDocButtons(c) {
+  const open = c.plan_doc_url ? `<a class="flt-btn" href="${tbEsc(c.plan_doc_url)}" target="_blank" rel="noopener">📄 Plan doc</a>` : '';
+  return open + `<button class="flt-btn" onclick="tbPlanDoc('${tbEsc(c.case_id)}', this)">${c.plan_doc_url ? 'Make a new plan doc' : '📄 Make the plan doc'}</button>`;
+}
+async function tbPlanDoc(caseId, btn) {
+  btn.disabled = true; btn.textContent = 'Making the doc…';
+  try {
+    const r = await callBackend({ action: 'makePlanDoc', payload: { case_id: caseId } }, true);
+    loadTrailbackBoard();
+    if (r && r.url) window.open(r.url, '_blank', 'noopener');
+  } catch (e) { alert('The plan doc was not made: ' + (e && e.message || e)); btn.disabled = false; btn.textContent = '📄 Make the plan doc'; }
 }
 
 async function tbToggleDetail(caseId) {
@@ -3005,9 +3024,10 @@ async function tbStep(caseId, op, extra) {
   return r;
 }
 
+// Any school day (Monday to Friday) for the next six weeks; the server skips No School Dates.
 function tbWednesdays() {
   const d = new Date(); const out = [];
-  while (out.length < 8) { if (d.getDay() === 3) out.push(tbLocalYmd(d)); d.setDate(d.getDate() + 1); }
+  while (out.length < 30) { if (d.getDay() > 0 && d.getDay() < 6) out.push(tbLocalYmd(d)); d.setDate(d.getDate() + 1); }
   return out;
 }
 
@@ -3034,7 +3054,7 @@ function tbAction(caseId, op) {
       return openTbModal('Consent received: ' + c.student_name, `<p class="tb-meta">The family agreed to the Trailback Panel. ${ml}${c.master_log_row ? ' becomes <strong>Held (Trailback)</strong>: the detention is on hold.' : '.'}</p>`,
         'Consent received', () => tbStep(caseId, 'consent'));
     case 'schedule':
-      return openTbModal('Schedule the panel: ' + c.student_name, `<label class="ed-lbl" for="tb-f-date">Wednesday</label>
+      return openTbModal('Schedule the panel: ' + c.student_name, `<label class="ed-lbl" for="tb-f-date">Panel day (any school day, 2 cases a day at most)</label>
         <select class="ed-inp" id="tb-f-date">${tbWednesdays().map(w => `<option value="${w}"${w === c.scheduled_date ? ' selected' : ''}>${tbDay(w)}</option>`).join('')}</select>
         <p class="tb-meta">Days on the No School Dates tab are refused.</p>`, 'Schedule', () => tbStep(caseId, 'schedule', { date: tbVal('tb-f-date') }));
     case 'link_tj':
@@ -3043,7 +3063,7 @@ function tbAction(caseId, op) {
     case 'checkin': {
       const next = [3, 10, 30].find(n => !(c.checkin_notes || {})[n]) || 3;
       return openTbModal('Log a check-in: ' + c.student_name, `<label class="ed-lbl" for="tb-f-n">Which check-in</label>
-        <select class="ed-inp" id="tb-f-n">${[3, 10, 30].map(n => `<option value="${n}"${n === next ? ' selected' : ''}>${n} school days (due ${tbDay(c['checkin_' + n])})</option>`).join('')}</select>
+        <select class="ed-inp" id="tb-f-n">${[3, 10, 30].map(n => `<option value="${n}"${n === next ? ' selected' : ''}>${n === 3 ? 'next school day' : n + ' school days'} (due ${tbDay(c['checkin_' + n])})</option>`).join('')}</select>
         ${note('tb-f-note', 'How is the plan going?')}`, 'Log check-in', () => tbStep(caseId, 'checkin', { n: Number(tbVal('tb-f-n')), note: tbVal('tb-f-note') }));
     }
     case 'fixit':
@@ -3070,6 +3090,7 @@ const TB_FIELDS = [
   ['behavior_type', 'Behavior type'], ['referring_staff', 'Referring staff'], ['consequence_type', 'Consequence held (ASD, Admin LD, Saturday)'],
   ['consequence_original_date', 'Original consequence date', 'date'], ['master_log_row', 'Master Log Entry ID (EMS-…)'], ['checkin_person', 'Check-in person'],
   ['family_email', 'Family email (for the consent link)'],
+  ['affected_staff', 'Affected staff emails (asked "was the harm repaired?" at day 10)'],
 ];
 function tbCaseFields(c) {
   c = c || {};
@@ -3100,6 +3121,16 @@ window.showPage = function (name) {
   _origShowPageTrailback(name);
   if (name === 'trailback') loadTrailbackBoard();
 };
+</script>
+<style>[data-pw]{-webkit-text-security:disc;text-security:disc}</style>
+<script>
+/* Password boxes are plain text boxes drawn as dots, so Chrome, Safari and password managers never offer to save or fill them. Browsers that can't draw the dots get a password box that asks not to be filled. */
+(function () {
+  try { if (window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc')) return; } catch (e) { return; }
+  function fix(root) { if (!root || !root.querySelectorAll) return; root.querySelectorAll('input[data-pw]').forEach(function (i) { if (i.type !== 'password') { i.type = 'password'; i.setAttribute('autocomplete', 'new-password'); } }); }
+  fix(document);
+  new MutationObserver(function (list) { list.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1) fix(n.parentNode || n); }); }); }).observe(document.documentElement, { childList: true, subtree: true });
+})();
 </script>
 </body>
 </html>

@@ -562,6 +562,7 @@ body.is-preview main { padding-bottom: 110px; }
 .ptp-note { margin-top: 8px; color: var(--ink-lt); line-height: 1.45; }
 .ptp.min .ptp-body { display: none; }
 </style>
+<?!= include('TjLook'); ?>
 </head>
 <body>
 
@@ -571,7 +572,7 @@ body.is-preview main { padding-bottom: 110px; }
     <div class="pw-gate-icon">⛺</div>
     <h2>Trailback Panel</h2>
     <p>This tool is for trained panel members and staff only. Enter the staff password to access the session.</p>
-    <input type="password" class="pw-gate-input" id="pw-gate-input"
+    <input type="text" data-pw="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="pw-gate-input" id="pw-gate-input"
       placeholder="Staff password"
       onkeydown="if(event.key==='Enter')checkGatePW()">
     <button class="pw-gate-btn" onclick="checkGatePW()">Enter Panel →</button>
@@ -621,7 +622,7 @@ body.is-preview main { padding-bottom: 110px; }
 
   <div class="card">
     <div class="card-label" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <span>📅 <span id="queue-wed-label">This Wednesday</span></span>
+      <span>📅 <span id="queue-wed-label">Next panel</span></span>
       <button class="btn-secondary" style="padding:6px 12px;font-size:.76rem" onclick="loadQueue()">↻ Refresh</button>
     </div>
     <div id="queue-docket" style="font-size:.86rem;color:var(--ink-mid)">Loading…</div>
@@ -1126,7 +1127,7 @@ body.is-preview main { padding-bottom: 110px; }
     <span class="sh-step">09</span>
     <span class="sh-badge">Follow-Up</span>
     <h2>Follow-Up Plan</h2>
-    <p>Assign a check-in person and set the three follow-up dates. Every panel case gets checked in at 3, 10 and 30 school days after the panel (weekends and days off don't count).</p>
+    <p>Assign a check-in person and set the three follow-up dates. Every panel case gets checked in the next school day, then 10 and 30 school days after the panel (weekends and days off don't count).</p>
   </div>
 
   <div class="card">
@@ -1170,7 +1171,7 @@ body.is-preview main { padding-bottom: 110px; }
     <div class="card-label" style="color:var(--gold-dk);display:flex;align-items:center;gap:8px">
       <span>📅</span> Schedule Outlook Check-Ins
     </div>
-    <div class="card-sub">Send calendar events to your follow-up team at 3, 10 and 30 school days, timed to the student's grade period.</div>
+    <div class="card-sub">Send calendar events to your follow-up team the next school day, then at 10 and 30 school days, timed to the student's grade period.</div>
 
     <!-- Context strip: pulls live from Screen 1 fields -->
     <div style="display:flex;align-items:center;gap:12px;background:rgba(44,74,53,.06);border-radius:10px;padding:10px 14px;margin-bottom:14px;flex-wrap:wrap">
@@ -1212,7 +1213,7 @@ body.is-preview main { padding-bottom: 110px; }
     <div style="font-size:.86rem;color:var(--ink-mid);line-height:1.8">
       <div style="margin-bottom:8px">1. <strong>Plan approved</strong> by <span id="record-approved-by"></span>. The student has heard it.</div>
       <div style="margin-bottom:8px">2. <strong>Tell the check-in person today</strong> and send the Outlook check-ins if you haven't yet.</div>
-      <div style="margin-bottom:8px">3. <strong>First check-in: <span id="first-checkin"></span></strong> (3 school days).</div>
+      <div style="margin-bottom:8px">3. <strong>First check-in: <span id="first-checkin"></span></strong> (the next school day).</div>
       <div>4. <strong>Plan finished:</strong> the detention is cleared. <strong>Not finished:</strong> the detention is served.</div>
     </div>
   </div>
@@ -1332,21 +1333,23 @@ function refreshFuStrip() {
 // Hook into goTo so strip refreshes automatically when Screen 7 opens
 
 
+// The staff password is traded for a session once (05_AdminAuth.gs tjStaffSignIn) and never stored.
+function tjSignIn_(pw) { return new Promise(function (ok, no) { google.script.run.withSuccessHandler(ok).withFailureHandler(no).tjStaffSignIn(pw); }); }
 async function checkGatePW() {
   const err = document.getElementById('pw-gate-error');
   const pw = document.getElementById('pw-gate-input').value;
-  ADMIN_PW_VALUE = pw;
+  document.getElementById('pw-gate-input').value = '';
   try {
+    ADMIN_PW_VALUE = await tjSignIn_(pw);
     await callBackend({ action: 'query', table: 'panel_sessions', filters: {} }, true);
     document.getElementById('pw-gate-full').classList.add('hidden');
-    // Store the actual password (not just a flag) so panel/followup/index.html -- a
-    // separate page on the same origin -- can reuse it without prompting again.
-    sessionStorage.setItem('panel-auth-pw', pw);
+    // Only the session token is kept (it ends on its own), never the password, so the
+    // Follow-Up page can reuse it without prompting again.
+    try { sessionStorage.setItem('panel-auth-session', ADMIN_PW_VALUE); sessionStorage.removeItem('panel-auth-pw'); } catch (x) { /* storage blocked */ }
     if (document.getElementById('screen-queue').classList.contains('active')) loadQueue();
   } catch (e) {
     ADMIN_PW_VALUE = null;
-    err.textContent = 'Incorrect password. Try again.';
-    document.getElementById('pw-gate-input').value = '';
+    err.textContent = /Too many/.test(String(e && e.message)) ? 'Too many wrong passwords. Wait 10 minutes.' : 'Incorrect password. Try again.';
     setTimeout(() => err.textContent = '', 4000);
   }
 }
@@ -1365,9 +1368,9 @@ let ADMIN_PW_VALUE = null;
 // the password was already entered this session. (This used to run above the `let` and threw
 // whenever a saved password existed, which stopped the whole page script.)
 let _savedPanelPw = null;
-try { _savedPanelPw = sessionStorage.getItem('panel-auth-pw'); } catch (e) { /* storage blocked */ }
+try { sessionStorage.removeItem('panel-auth-pw'); _savedPanelPw = sessionStorage.getItem('panel-auth-session'); } catch (e) { /* storage blocked */ } // an old saved password is wiped
 if (_savedPanelPw) ADMIN_PW_VALUE = _savedPanelPw;
-if (_savedPanelPw || TJ_BOOT.staff) document.getElementById('pw-gate-full').classList.add('hidden');
+if (_savedPanelPw || TJ_BOOT.staffAdmin) document.getElementById('pw-gate-full').classList.add('hidden');
 
 // ── ADMIN PREVIEW (?preview=true) ─────────────────────────────────────────
 // For practice runs and the mock panel: jump to any screen, fill a made-up case, and click
@@ -2017,7 +2020,7 @@ async function submitAndRecord() {
 function panelCheckins(d) {
   d = d || {};
   if (d.checkin_3 || d.checkin_10 || d.checkin_30)
-    return [[3,'3 school days'],[10,'10 school days'],[30,'30 school days']].map(([n,label]) => ({ label, date: d['checkin_'+n] || '' }));
+    return [[3,'Next school day'],[10,'10 school days'],[30,'30 school days']].map(([n,label]) => ({ label, date: d['checkin_'+n] || '' }));
   return [['two_days','2 days'],['one_week','1 week'],['two_weeks','2 weeks'],['one_month','1 month']].map(([k,label]) => ({ label, date: d[k] || '' }));
 }
 
@@ -2122,9 +2125,9 @@ async function loadQueue() {
   catch (e) { docket.textContent = '⚠️ Could not load cases: ' + e.message; other.innerHTML = ''; return; }
   data = Object.assign({ cases: [], docket: [] }, Array.isArray(data) ? {} : data); // an older backend answers []
   QUEUE = data;
-  document.getElementById('queue-wed-label').textContent = data.wednesday ? 'Wednesday ' + fmtDay(data.wednesday) : 'This Wednesday';
+  document.getElementById('queue-wed-label').textContent = (data.nextPanel || data.wednesday) ? 'Next panel · ' + fmtDay(data.nextPanel || data.wednesday) : 'Next panel';
   docket.innerHTML = data.docket.length ? data.docket.map(c => queueRow(c, true)).join('')
-    : '<div style="padding:6px 0">No cases scheduled for this Wednesday. Schedule one in Admin › Trailback Cases, or start without a queued case.</div>';
+    : '<div style="padding:6px 0">No panel scheduled yet. Schedule one in Admin › Trailback Cases, or start without a queued case.</div>';
   const order = ['scheduled', 'tj_done', 'consented', 'offered', 'suggested', 'heard_approved', 'repair_in_progress'];
   const rest = data.cases.filter(c => order.includes(c.status) && !data.docket.some(d => d.case_id === c.case_id))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
@@ -2473,5 +2476,15 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 </script>
 
+<style>[data-pw]{-webkit-text-security:disc;text-security:disc}</style>
+<script>
+/* Password boxes are plain text boxes drawn as dots, so Chrome, Safari and password managers never offer to save or fill them. Browsers that can't draw the dots get a password box that asks not to be filled. */
+(function () {
+  try { if (window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc')) return; } catch (e) { return; }
+  function fix(root) { if (!root || !root.querySelectorAll) return; root.querySelectorAll('input[data-pw]').forEach(function (i) { if (i.type !== 'password') { i.type = 'password'; i.setAttribute('autocomplete', 'new-password'); } }); }
+  fix(document);
+  new MutationObserver(function (list) { list.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1) fix(n.parentNode || n); }); }); }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>

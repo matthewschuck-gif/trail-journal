@@ -41,11 +41,13 @@ function world(opts) {
   const prompts = [];
   const ctx = { console, JSON, Math, Date, Object, Array, String, Number,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ({ getSheetByName: n => n === 'events' ? clashEvents : null }), getUi: () => { throw new Error('no ui'); } },
+    CacheService: { getScriptCache: function () { const c = this.__c || (this.__c = {}); return { get: k => c[k] || null, put: (k, v) => { c[k] = v; }, remove: k => { delete c[k]; } }; } },
     Session: { getActiveUser: () => ({ getEmail: () => user.email }), getEffectiveUser: () => ({ getEmail: () => 'me@easdpa.org' }) },
     Utilities: { formatDate: () => '2026-12-09', getUuid: () => 'u' + Math.random().toString(36).slice(2) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    UrlFetchApp: { fetch: (u, o) => { prompts.push(JSON.parse(o.payload)); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ text: '{"analysis":"ok","recommendation":"ok"}' }] }) }; } },
+    UrlFetchApp: { fetch: (u, o) => { prompts.push(Object.assign(JSON.parse(o.payload), { _url: u })); const t = '{"analysis":"ok","recommendation":"ok"}'; return { getResponseCode: () => 200, getContentText: () => JSON.stringify(/generativelanguage/.test(u) ? { candidates: [{ content: { parts: [{ text: '```json ' + t + ' ```' }] }, finishReason: 'STOP' }] } : { content: [{ text: t }] }) }; } },
     Logger: { log() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (opts.props || { ANTHROPIC_API_KEY: 'k' })[k] || null, setProperty() {} }) },
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readdirSync(dir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n') + ';this.SCHEMA = SCHEMA; this.TABS = TABS;', ctx);
@@ -86,7 +88,8 @@ test('school days: a Wednesday panel counts from Thursday and skips the weekend'
 test('school days: the No School Dates tab is skipped (winter break), in any date format', () => {
   const w = world({ noSchool: ['2026-12-24', '12/25/2026', new Date(2026, 11, 28), '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'] });
   const d = w.followupSchedule_({ from: '2026-12-09' });
-  assert.strictEqual(d.checkin_3, '2026-12-14');
+  assert.strictEqual(d.checkin_3, '2026-12-10'); // the first check-in is the next school day
+  assert.strictEqual(w.followupSchedule_({ from: '2026-12-23' }).checkin_3, '2027-01-04'); // over the break
   assert.strictEqual(d.checkin_10, '2026-12-23');
   // 30 school days: Dec 10-23 (10), break skipped, then Jan 4 onward (20 more) = Jan 29
   assert.strictEqual(d.checkin_30, '2027-01-29');
@@ -98,7 +101,7 @@ test('followupDates is staff-only and returns the three check-in dates', () => {
   const w = world({ email: '' });
   assert.ok(/staff password/i.test(w.call({ action: 'followupDates', payload: { from: '2026-12-09' } }).error));
   const ok = world().call({ action: 'followupDates', payload: { from: '2026-12-09' } });
-  assert.deepStrictEqual([ok.data.checkin_3, ok.data.checkin_10], ['2026-12-14', '2026-12-23']);
+  assert.deepStrictEqual([ok.data.checkin_3, ok.data.checkin_10], ['2026-12-10', '2026-12-23']);
 });
 
 test('old rows keep reading: two_days/one_week/... still come back with their old labels', () => {
@@ -106,7 +109,16 @@ test('old rows keep reading: two_days/one_week/... still come back with their ol
   assert.deepStrictEqual(J(w.panelCheckins_({ two_days: '2026-10-03', one_month: '2026-11-01' })).map(c => c.label + '=' + c.date),
     ['2 days=2026-10-03', '1 week=', '2 weeks=', '1 month=2026-11-01']);
   assert.deepStrictEqual(J(w.panelCheckins_({ checkin_3: 'a', checkin_10: 'b', checkin_30: 'c' })).map(c => c.label),
-    ['3 school days', '10 school days', '30 school days']);
+    ['next school day', '10 school days', '30 school days']);
+});
+
+// ── AI switch ──
+test('AI switch: with Gemini on, the same prompt goes to Gemini and the JSON comes back the same', () => {
+  const w = world({ props: { AI_PROVIDER_HERE: 'GEMINI', GEMINI_API_KEY: 'g' } });
+  const r = w.call({ action: 'ai', type: 'panel_inquiry_analysis', payload: { initials: 'P.Q.', incident: 'x', inquiryNotes: [] } });
+  assert.ok(/generativelanguage/.test(w.prompts[0]._url), 'sent to Gemini');
+  assert.ok(/Student initials: P.Q./.test(w.prompts[0].contents[0].parts[0].text));
+  assert.strictEqual(JSON.stringify(r).includes('"analysis":"ok"'), true, JSON.stringify(r));
 });
 
 // ── AI: no names ──
